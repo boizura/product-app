@@ -34,9 +34,17 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _priceController = TextEditingController();
+  final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _minPriceController = TextEditingController();
+  final TextEditingController _maxPriceController = TextEditingController();
 
   final CollectionReference _products =
       FirebaseFirestore.instance.collection('products');
+  
+  String searchQuery = '';
+  double? minPrice;
+  double? maxPrice;
+
 
   Future<void> _createOrUpdate([DocumentSnapshot? documentSnapshot]) async {
     String action = 'create';
@@ -99,53 +107,152 @@ class _HomePageState extends State<HomePage> {
   // TODO: Complete this function!
   Future<void> _deleteProduct(String productId) async {
     await _products.doc(productId).delete();
-    
-    
+
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('You have successfully deleted a product')),
     );
+  }
+
+  void _applyFilters() {
+    setState(() {
+      minPrice = double.tryParse(_minPriceController.text);
+      maxPrice = double.tryParse(_maxPriceController.text);
+      if (_minPriceController.text.isEmpty) {
+        minPrice = null;
+      }
+      if (_maxPriceController.text.isEmpty) {
+        maxPrice = null;
+      }
+    });
+  }
+
+  void _resetFilters() {
+    _searchController.clear();
+    _minPriceController.clear();
+    _maxPriceController.clear();
+
+    setState(() {
+      searchQuery = '';
+      minPrice = null;
+      maxPrice = null;
+    });
+  }
+
+  Stream<QuerySnapshot> _productStream() {
+    Query query = _products;
+    if (minPrice != null) {
+      query = query.where('price', isGreaterThanOrEqualTo: minPrice);
+    }
+    if (maxPrice != null) {
+      query = query.where('price', isLessThanOrEqualTo: maxPrice);
+    }
+    return query.snapshots();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('CRUD Operations')),
-      body: StreamBuilder(
-        stream: _products.snapshots(),
-        builder: (context, AsyncSnapshot<QuerySnapshot> streamSnapshot) {
-          if (streamSnapshot.hasData) {
-            return ListView.builder(
-              itemCount: streamSnapshot.data!.docs.length,
-              itemBuilder: (context, index) {
-                final DocumentSnapshot documentSnapshot =
-                    streamSnapshot.data!.docs[index];
-                return Card(
-                  margin: const EdgeInsets.all(10),
-                  child: ListTile(
-                    title: Text(documentSnapshot['name']),
-                    subtitle: Text(documentSnapshot['price'].toString()),
-                    trailing: SizedBox(
-                      width: 100,
-                      child: Row(
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.edit),
-                            onPressed: () => _createOrUpdate(documentSnapshot),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.delete),
-                            onPressed: () => _deleteProduct(documentSnapshot.id),
-                          ),
-                        ],
-                      ),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            TextField(
+              controller: _searchController,
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search),
+                labelText: 'Search products',
+                border: const OutlineInputBorder(),
+                suffixIcon: searchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: _resetFilters,
+                      )
+                    : null,
+              ),
+              onChanged: (value) => setState(() => searchQuery = value),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _minPriceController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Min price',
+                      border: OutlineInputBorder(),
                     ),
+                    onChanged: (_) => _applyFilters(),
                   ),
-                );
-              },
-            );
-          }
-          return const Center(child: CircularProgressIndicator());
-        },
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _maxPriceController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Max price',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => _applyFilters(),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                ElevatedButton(
+                  onPressed: _resetFilters,
+                  child: const Text('Reset'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Expanded(
+              child: StreamBuilder(
+                stream: _productStream(),
+                builder: (context, AsyncSnapshot<QuerySnapshot> streamSnapshot) {
+                  if (streamSnapshot.hasData) {
+                    final filteredDocs = streamSnapshot.data!.docs.where((doc) {
+                      final name = (doc['name'] as String).toLowerCase();
+                      final query = searchQuery.trim().toLowerCase();
+                      return query.isEmpty || name.contains(query);
+                    }).toList();
+
+                    return ListView.builder(
+                      itemCount: filteredDocs.length,
+                      itemBuilder: (context, index) {
+                        final DocumentSnapshot documentSnapshot = filteredDocs[index];
+                        return Card(
+                          margin: const EdgeInsets.all(10),
+                          child: ListTile(
+                            title: Text(documentSnapshot['name']),
+                            subtitle: Text(documentSnapshot['price'].toString()),
+                            trailing: SizedBox(
+                              width: 100,
+                              child: Row(
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(Icons.edit),
+                                    onPressed: () => _createOrUpdate(documentSnapshot),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete),
+                                    onPressed: () => _deleteProduct(documentSnapshot.id),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  }
+                  return const Center(child: CircularProgressIndicator());
+                },
+              ),
+            ),
+          ],
+        ),
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _createOrUpdate(),
